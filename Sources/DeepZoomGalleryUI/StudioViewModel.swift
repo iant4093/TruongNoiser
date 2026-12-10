@@ -2407,11 +2407,12 @@ public final class StudioViewModel {
         if stopRequestedForJobGeneration == generation || Self.isPauseError(error) {
             if stopRequestedForJobGeneration != generation, let scalerError = error as? ScalerError,
                case .jobPausedForBackgroundExpiration = scalerError {
-                // iOS ended the background time. Nothing else on screen says the run stopped.
+                // iOS ended the background time, or the user cancelled it from the system progress UI.
+                // Nothing else on screen says the run stopped.
                 if let number = batchPhotoNumber, let count = batchPhotoCount, count > 1 {
-                    errorMessage = "iOS stopped denoising while TruongNoiser was in the background, at photo \(number) of \(count). Select the remaining photos and tap Denoise to continue."
+                    errorMessage = "Denoising stopped while TruongNoiser was in the background, at photo \(number) of \(count). Select the remaining photos and tap Denoise to continue."
                 } else {
-                    errorMessage = "iOS stopped denoising while TruongNoiser was in the background. Tap Denoise to start this photo again."
+                    errorMessage = "Denoising stopped while TruongNoiser was in the background. Tap Denoise to start this photo again."
                 }
             }
             // Stop/reset owns the final state; keep the stopping state until the drain completes.
