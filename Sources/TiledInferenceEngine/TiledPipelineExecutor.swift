@@ -867,7 +867,8 @@ public actor TiledPipelineExecutor {
                     imageURL: config.sourceImageURL,
                     destinationMMapURL: sourceURL,
                     stripHeight: UniversalStripDecoder.defaultStripHeight,
-                    progressHandler: decodeProgressHandler
+                    progressHandler: decodeProgressHandler,
+                    targetExportFormat: config.exportFormat
                 )
             }
             let decodeSeconds = Self.seconds(from: decodeStart.duration(to: .now))

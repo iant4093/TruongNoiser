@@ -503,11 +503,13 @@ public actor BackgroundExecutionCoordinator {
         didPrepareBackgroundCycle = false
         transitionGeneration &+= 1
 
-        cancelSubmittedRequestIfNeeded()
         let record = activeDeliveryRecord
         job = nil
         executionPauseOwner = nil
+        // Report the outcome before withdrawing the request, so a running task's system progress
+        // ends as done or failed rather than as cancelled.
         if let record { completeDeliveredTask(record, success: success) }
+        cancelSubmittedRequestIfNeeded()
         // This function revalidated `jobGeneration` immediately before clearing the job, so it is
         // the explicit current owner of whatever assertion token is still installed.
         await releaseCurrentLegacyAssertion()

@@ -50,7 +50,7 @@ extension ProcessedLibraryStore {
                 guard entry.files.first?.sha256 == record.outputSHA256,
                       entry.files.first?.bytes == record.outputByteCount else { throw ProcessedLibraryError.changedFile }
                 try Self.writeTrash(entry, under: folder)
-                try Self.finishTrash(entry, under: folder)
+                try Self.finishTrash(entry, under: folder, alreadyVerified: true)
             }
         }
     }
@@ -70,7 +70,7 @@ extension ProcessedLibraryStore {
                       Self.allowedLegacyTrashPath(path) else { throw ProcessedLibraryError.invalidRecord }
                 let entry = try Self.makeTrash(paths: [path], record: nil, under: folder)
                 try Self.writeTrash(entry, under: folder)
-                try Self.finishTrash(entry, under: folder)
+                try Self.finishTrash(entry, under: folder, alreadyVerified: true)
             }
         }
     }
@@ -101,7 +101,7 @@ extension ProcessedLibraryStore {
                 try Self.preflight(entry, under: folder, action: state)
                 entry.state = state
                 try Self.writeTrash(entry, under: folder)
-                try Self.finishTrash(entry, under: folder)
+                try Self.finishTrash(entry, under: folder, alreadyVerified: true)
             }
         }
     }
@@ -189,23 +189,23 @@ extension ProcessedLibraryStore {
             }
         }
     }
-    nonisolated static func finishTrash(_ initial: OutputTrashEntry, under root: URL) throws {
+    /// `alreadyVerified` is only for callers that hashed every file inside the same coordinated
+    /// write. Each full-size output was otherwise read and hashed three times per delete or restore.
+    nonisolated static func finishTrash(_ initial: OutputTrashEntry, under root: URL, alreadyVerified: Bool = false) throws {
         var entry = initial
         guard entry.state != .trashed else { return }
-        try preflight(entry, under: root, action: entry.state)
+        if !alreadyVerified { try preflight(entry, under: root, action: entry.state) }
         for file in entry.files {
             let original = try resolve(file.originalPath, under: root)
             let stored = try resolve(entry.directory + "/" + file.storedName, under: root)
             if entry.state == .purging {
                 if FileManager.default.fileExists(atPath: stored.path) {
-                    try verifyTrashFile(file, at: stored)
                     try FileManager.default.removeItem(at: stored)
                 }
             } else {
                 let from = entry.state == .moving ? original : stored
                 let to = entry.state == .moving ? stored : original
                 if FileManager.default.fileExists(atPath: from.path) {
-                    try verifyTrashFile(file, at: from)
                     try FileManager.default.createDirectory(at: to.deletingLastPathComponent(), withIntermediateDirectories: true)
                     try FileManager.default.moveItem(at: from, to: to)
                 }

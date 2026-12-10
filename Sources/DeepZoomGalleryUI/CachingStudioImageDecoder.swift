@@ -106,7 +106,11 @@ actor CachingStudioImageDecoder: StudioImageDecoding {
             let file = try FileHandle(forReadingFrom: url)
             defer { try? file.close() }
             var sha = SHA256()
-            while let bytes = try file.read(upToCount: 1024 * 1024), !bytes.isEmpty { sha.update(data: bytes) }
+            while try autoreleasepool(invoking: { () throws -> Bool in
+                guard let bytes = try file.read(upToCount: 1024 * 1024), !bytes.isEmpty else { return false }
+                sha.update(data: bytes)
+                return true
+            }) {}
             return sha.finalize().map { String(format: "%02x", $0) }.joined()
         }
     }

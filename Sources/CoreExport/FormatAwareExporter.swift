@@ -160,8 +160,9 @@ public struct FormatAwareExporter: Sendable {
         }
 
         switch resolvedFormat {
-        case .png16Bit where isHDRContent:
-            // C) Explicit 16-bit SDR contract: never clip HDR silently.
+        case .png16Bit where isHDRContent && artifacts.checkpoint.globalMaxLinearComponent > hdrComponentThreshold:
+            // C) Explicit 16-bit SDR contract: never clip HDR silently. Denoising an SDR photo can
+            // overshoot 1.0 by a hair at clipped whites; that is not HDR and clamps as before.
             throw pngHDRUnsupported(peak: peak.value)
         case .linearDNG16Bit:
             let stagingURL = makeStagingURL(for: destinationURL)

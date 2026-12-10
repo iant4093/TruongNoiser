@@ -161,9 +161,11 @@ public enum PortableSuiteHandoff {
         try output.write(contentsOf: prefix)
         var remaining = bytes
         while remaining > 0 {
-            let chunk = try readExactly(input, count: Int(min(UInt64(chunkBytes), remaining)))
-            hash.update(data: chunk); imageHash.update(data: chunk); try output.write(contentsOf: chunk)
-            remaining -= UInt64(chunk.count)
+            try autoreleasepool {
+                let chunk = try readExactly(input, count: Int(min(UInt64(chunkBytes), remaining)))
+                hash.update(data: chunk); imageHash.update(data: chunk); try output.write(contentsOf: chunk)
+                remaining -= UInt64(chunk.count)
+            }
         }
         guard try input.read(upToCount: 1)?.isEmpty != false,
               try regularFileSize(source) == bytes else { throw Failure.changedSource }
@@ -246,9 +248,11 @@ public enum PortableSuiteHandoff {
         var hash = SHA256(); hash.update(data: signature + lengthBytes + manifestData)
         var remaining = manifest.imageBytes
         while remaining > 0 {
-            let chunk = try readExactly(input, count: Int(min(UInt64(chunkBytes), remaining)))
-            hash.update(data: chunk); try output.write(contentsOf: chunk)
-            remaining -= UInt64(chunk.count)
+            try autoreleasepool {
+                let chunk = try readExactly(input, count: Int(min(UInt64(chunkBytes), remaining)))
+                hash.update(data: chunk); try output.write(contentsOf: chunk)
+                remaining -= UInt64(chunk.count)
+            }
         }
         let checksum = try readExactly(input, count: 32)
         guard checksum == Data(hash.finalize()) else { throw Failure.checksumMismatch }

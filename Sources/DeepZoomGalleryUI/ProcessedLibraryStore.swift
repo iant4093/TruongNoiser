@@ -432,9 +432,12 @@ actor ProcessedLibraryStore {
         let reader = try FileHandle(forReadingFrom: input), writer = try FileHandle(forWritingTo: destination)
         defer { try? reader.close(); try? writer.close() }
         var digest = SHA256(), count: Int64 = 0
-        while let data = try reader.read(upToCount: 1024 * 1024), !data.isEmpty {
+        // Drain each chunk's autoreleased buffer per pass so a large RAW does not pile up in memory.
+        while try autoreleasepool(invoking: { () throws -> Bool in
+            guard let data = try reader.read(upToCount: 1024 * 1024), !data.isEmpty else { return false }
             digest.update(data: data); count += Int64(data.count); try writer.write(contentsOf: data)
-        }
+            return true
+        }) {}
         try writer.synchronize()
         return (digest.finalize().map { String(format: "%02x", $0) }.joined(), count)
     }
@@ -442,7 +445,11 @@ actor ProcessedLibraryStore {
     nonisolated static func hash(_ url: URL) throws -> String {
         let reader = try FileHandle(forReadingFrom: url); defer { try? reader.close() }
         var digest = SHA256()
-        while let data = try reader.read(upToCount: 1024 * 1024), !data.isEmpty { digest.update(data: data) }
+        while try autoreleasepool(invoking: { () throws -> Bool in
+            guard let data = try reader.read(upToCount: 1024 * 1024), !data.isEmpty else { return false }
+            digest.update(data: data)
+            return true
+        }) {}
         return digest.finalize().map { String(format: "%02x", $0) }.joined()
     }
 

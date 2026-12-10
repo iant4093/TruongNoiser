@@ -52,7 +52,8 @@ public struct UniversalStripDecoder: Sendable {
         destinationMMapURL: URL,
         stripHeight: Int = defaultStripHeight,
         progressHandler: (@Sendable (Double) -> Void)? = nil,
-        deleteDestinationOnDeinit: Bool = false
+        deleteDestinationOnDeinit: Bool = false,
+        targetExportFormat: ExportFormat? = nil
     ) throws -> DecodedSourceResult {
         // Rendering is lazy. Mapping the input file as the output would truncate it before CoreImage
         // reads its pixels, including when the two paths are aliases through a symlink or hard link.
@@ -92,7 +93,14 @@ public struct UniversalStripDecoder: Sendable {
         }
 
         // Step 2 — Build an orientation-baked CIImage for the source category.
-        let sourceImage = try makeSourceImage(imageURL: imageURL, metadata: metadata)
+        // An 8-bit JPEG or 16-bit SDR PNG output cannot hold HDR. Expanding a gain map only to
+        // clip it at export blows out skies and lights; decode the source's own SDR rendition.
+        let wantsHDR: Bool
+        switch targetExportFormat.map(metadata.resolvedExportFormat(from:)) {
+        case .jpeg95?, .png16Bit?: wantsHDR = false
+        default: wantsHDR = true
+        }
+        let sourceImage = try makeSourceImage(imageURL: imageURL, metadata: metadata, wantsHDR: wantsHDR)
 
         // Step 3 — Normalize the CoreImage origin to (0, 0) and derive the oriented decode size.
         var normalizedImage = sourceImage
@@ -268,7 +276,7 @@ private extension UniversalStripDecoder {
         return sourceDevice == destinationDevice && sourceFile == destinationFile
     }
 
-    static func makeSourceImage(imageURL: URL, metadata: ImageMetadataPacket) throws -> CIImage {
+    static func makeSourceImage(imageURL: URL, metadata: ImageMetadataPacket, wantsHDR: Bool = true) throws -> CIImage {
         switch metadata.category {
         case .cameraRAW, .appleProRAW:
             guard let rawFilter = CIRAWFilter(imageURL: imageURL) else {
@@ -297,10 +305,10 @@ private extension UniversalStripDecoder {
                 contentsOf: imageURL,
                 options: [
                     .applyOrientationProperty: true,
-                    .toneMapHDRtoSDR: false,
+                    .toneMapHDRtoSDR: !wantsHDR,
                     // Gain-map JPEG/HEIF stores an SDR base. Disabling tone mapping alone does not
                     // apply that gain map; explicit expansion restores the extended linear samples.
-                    .expandToHDR: true,
+                    .expandToHDR: wantsHDR,
                     .cacheImmediately: false,
                 ]
             ) else {
@@ -310,7 +318,7 @@ private extension UniversalStripDecoder {
             // silently return only the SDR base, even for an explicit expansion request. Refuse
             // that graph before the caller creates/truncates a destination mmap.
             try validateNativeGainMapExpansion(
-                hasGainMap: metadata.hdrGainMapAuxiliaryData != nil,
+                hasGainMap: wantsHDR && metadata.hdrGainMapAuxiliaryData != nil,
                 contentHeadroom: image.contentHeadroom
             )
             return image
