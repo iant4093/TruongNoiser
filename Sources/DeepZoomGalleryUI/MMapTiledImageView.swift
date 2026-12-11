@@ -54,8 +54,10 @@ public final class MMapTiledImageView: UIView, @unchecked Sendable {
         self.backgroundColor = .black
         self.contentScaleFactor = 1.0
         self.tiledLayer.tileSize = CGSize(width: 512, height: 512)
-        self.tiledLayer.levelsOfDetail = 5
-        self.tiledLayer.levelsOfDetailBias = 4 // Up to 16x zoom
+        // Four levels above 1x allow 16x zoom. The five below 1x (down to 1/32) let a zoomed-out
+        // view draw a few reduced tiles instead of every full-resolution tile of a 48 MP photo.
+        self.tiledLayer.levelsOfDetail = 10
+        self.tiledLayer.levelsOfDetailBias = 4
     }
 
     @available(*, unavailable)
@@ -130,6 +132,14 @@ public final class MMapTiledImageView: UIView, @unchecked Sendable {
                 | CGBitmapInfo.byteOrder16Little.rawValue
                 | CGBitmapInfo.floatComponents.rawValue
         )
+
+        // Below 1x, read only the samples this level shows instead of every pixel in the clip.
+        let levelScale = (ctx.ctm.a * ctx.ctm.a + ctx.ctm.b * ctx.ctm.b).squareRoot()
+        if levelScale.isFinite, levelScale > 0, levelScale < 0.75 {
+            Self.drawReduced(config, in: ctx, clipRect: clipRect,
+                step: max(2, Int((1 / levelScale).rounded())), colorSpace: colorSpace, bitmapInfo: bitmapInfo)
+            return
+        }
 
         switch config.renderMode {
         case .upscaledWithLiveGrain:
@@ -231,6 +241,72 @@ public final class MMapTiledImageView: UIView, @unchecked Sendable {
             ctx.draw(cgImage, in: CGRect(x: 0, y: 0, width: drawRect.width, height: drawRect.height))
             ctx.restoreGState()
         }
+    }
+
+    /// One output pixel per `step` x `step` block, averaged from four spread samples so noise
+    /// and fine texture do not alias at overview zoom.
+    private nonisolated static func drawReduced(
+        _ config: RenderConfiguration,
+        in ctx: CGContext,
+        clipRect: CGRect,
+        step: Int,
+        colorSpace: CGColorSpace,
+        bitmapInfo: CGBitmapInfo
+    ) {
+        let outX = Int(clipRect.origin.x), outY = Int(clipRect.origin.y)
+        let outW = Int(clipRect.width), outH = Int(clipRect.height)
+        let width = (outW + step - 1) / step, height = (outH + step - 1) / step
+        guard width > 0, height > 0, width <= 8192, height <= 8192 else { return }
+        let useSource = config.renderMode == .originalNearestNeighbor
+        let buffer = useSource ? config.sourceBuffer : config.hatOutputBuffer
+        let divisor = useSource ? max(1, config.scaleFactor) : 1
+        let near = step / 4, far = (3 * step) / 4
+        var pixels = [Float16](repeating: 0, count: width * height * 4)
+        pixels.withUnsafeMutableBufferPointer { destination in
+            for row in 0..<height {
+                let y = outY + row * step
+                let y0 = (y + near) / divisor, y1 = (y + far) / divisor
+                for column in 0..<width {
+                    let x = outX + column * step
+                    let x0 = (x + near) / divisor, x1 = (x + far) / divisor
+                    let a = buffer.unsafePixelPointer(x: x0, y: y0), b = buffer.unsafePixelPointer(x: x1, y: y0)
+                    let c = buffer.unsafePixelPointer(x: x0, y: y1), d = buffer.unsafePixelPointer(x: x1, y: y1)
+                    var sum = SIMD4<Float>(Float(a[0]), Float(a[1]), Float(a[2]), Float(a[3]))
+                    sum += SIMD4<Float>(Float(b[0]), Float(b[1]), Float(b[2]), Float(b[3]))
+                    sum += SIMD4<Float>(Float(c[0]), Float(c[1]), Float(c[2]), Float(c[3]))
+                    sum += SIMD4<Float>(Float(d[0]), Float(d[1]), Float(d[2]), Float(d[3]))
+                    sum *= 0.25
+                    let index = (row * width + column) * 4
+                    destination[index] = Float16(sum.x)
+                    destination[index + 1] = Float16(sum.y)
+                    destination[index + 2] = Float16(sum.z)
+                    destination[index + 3] = Float16(sum.w)
+                }
+            }
+        }
+        let rowBytes = width * 8
+        let data = pixels.withUnsafeBytes { Data($0) }
+        guard let provider = CGDataProvider(data: data as CFData),
+              let cgImage = CGImage(
+                  width: width,
+                  height: height,
+                  bitsPerComponent: 16,
+                  bitsPerPixel: 64,
+                  bytesPerRow: rowBytes,
+                  space: colorSpace,
+                  bitmapInfo: bitmapInfo,
+                  provider: provider,
+                  decode: nil,
+                  shouldInterpolate: true,
+                  intent: .defaultIntent
+              ) else { return }
+        let drawWidth = CGFloat(width * step), drawHeight = CGFloat(height * step)
+        ctx.saveGState()
+        ctx.interpolationQuality = .medium
+        ctx.translateBy(x: clipRect.minX, y: clipRect.minY + drawHeight)
+        ctx.scaleBy(x: 1.0, y: -1.0)
+        ctx.draw(cgImage, in: CGRect(x: 0, y: 0, width: drawWidth, height: drawHeight))
+        ctx.restoreGState()
     }
 }
 #endif

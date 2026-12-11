@@ -1,4 +1,5 @@
 import SwiftUI
+import UniformTypeIdentifiers
 import TruongNoiserCore
 import MMapCanvas
 import CoreExport
@@ -17,6 +18,7 @@ public struct StudioWorkspaceView: View {
     @State private var splitFraction: CGFloat = 0.5
     @State private var chromeVisible = true
     @State private var isProgressDetailsPresented = false
+    @State private var isFileImporterPresented = false
 
     public init(viewModel: StudioViewModel) {
         self.viewModel = viewModel
@@ -130,12 +132,21 @@ public struct StudioWorkspaceView: View {
             }
         }
         .overlay(alignment: .top) {
-            if let reason = viewModel.comparisonUnavailableReason {
-                Text(reason).font(.footnote).padding(12)
-                    .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 12))
-                    .padding(.horizontal).padding(.top, 60)
-                    .accessibilityIdentifier("comparison-unavailable")
+            VStack(spacing: 8) {
+                if let reason = viewModel.comparisonUnavailableReason {
+                    Text(reason).font(.footnote).padding(12)
+                        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 12))
+                        .padding(.horizontal)
+                        .accessibilityIdentifier("comparison-unavailable")
+                }
+                // The recovery screen shows its own error; everywhere else an error (a failed
+                // save, a refused start, a background pause) would otherwise be invisible here.
+                if let message = viewModel.errorMessage, !recoveryShowsError {
+                    LibraryInlineNotice(message: message) { viewModel.errorMessage = nil }
+                        .accessibilityIdentifier("viewer-error")
+                }
             }
+            .padding(.top, 60)
         }
         .foregroundStyle(.white)
         .tint(.white)
@@ -144,6 +155,13 @@ public struct StudioWorkspaceView: View {
             if !stopping { chromeVisible = true }
         }
         .onChange(of: viewModel.sourceURL) { _, _ in chromeVisible = true; pendingTrash = nil }
+        .onChange(of: viewModel.isOutputSetupPresented) { _, presented in
+            // The library's output-folder sheet cannot appear over this full-screen viewer.
+            // The options sheet offers the same folder choice from here.
+            guard presented, viewModel.incomingHandoffViewerRequest == nil else { return }
+            viewModel.isOutputSetupPresented = false
+            isOptionsSheetPresented = true
+        }
         .onChange(of: viewModel.incomingHandoffViewerRequest, initial: true) { _, request in
             guard request != nil else { return }
             isInspectorPresented = false; isOptionsSheetPresented = false
@@ -192,9 +210,26 @@ public struct StudioWorkspaceView: View {
         .sheet(isPresented: $isOptionsSheetPresented) {
             DenoiseOptionsFormSheet(
                 viewModel: viewModel,
-                onPickFileOrFolder: { isOptionsSheetPresented = false; dismiss() }
+                onPickFileOrFolder: { isOptionsSheetPresented = false; isFileImporterPresented = true }
             )
         }
+        .fileImporter(
+            isPresented: $isFileImporterPresented,
+            allowedContentTypes: [.image, .rawImage, .tiff, .folder]
+        ) { result in
+            guard case .success(let url) = result else { return }
+            Task {
+                // A photo opens here; a folder becomes the library, so go back to it.
+                let openedAsFile = await viewModel.handlePickedURL(url)
+                if !openedAsFile, !viewModel.isProcessing, !viewModel.isBatchProcessing { dismiss() }
+            }
+        }
+    }
+
+    private var recoveryShowsError: Bool {
+        (viewModel.sourceBuffer == nil || viewModel.metadata == nil)
+            && viewModel.currentStage != .ingestingAndDecodingStrips
+            && (viewModel.viewerInputURL == nil || viewModel.currentStage == .failed)
     }
 
     private var viewerBottomBar: some View {

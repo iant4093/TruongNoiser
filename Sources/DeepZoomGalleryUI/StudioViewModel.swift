@@ -786,6 +786,14 @@ public final class StudioViewModel {
     ) {
         let dir = workingDirectory ?? FileManager.default.temporaryDirectory
             .appendingPathComponent("TruongNoiserWorkspace", isDirectory: true)
+        if workingDirectory == nil {
+            // Jobs never resume across launches; free the space earlier launches left behind.
+            var stale = [dir]
+            if let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first {
+                stale.append(support.appendingPathComponent("TruongNoiser/ImportedHandoffs", isDirectory: true))
+            }
+            WorkspaceHousekeeping.sweepOnceAtLaunch(stale)
+        }
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
 
         let registry = CoreMLModelRegistry(availabilityPolicy: .requireProductionModels)
@@ -1333,6 +1341,11 @@ public final class StudioViewModel {
             return false
         case .file:
             finishLibraryChecking(request)
+            if isProcessing || isBatchProcessing {
+                // Same rule as the photo grid: opening another photo would discard the running denoise.
+                errorMessage = "Finish or stop the current denoise before opening another photo."
+                return false
+            }
             await ingestFile(at: url)
             // A newer folder request owns the UI; do not present the older file's viewer over it.
             return isCurrentLibraryRequest(request)
@@ -1712,6 +1725,9 @@ public final class StudioViewModel {
         jobGeneration &+= 1
         stopRequestedForJobGeneration = nil
         wakeBatchForegroundWaiters()
+        // Older ingests are now stale. Cancel them so swiping through photos does not leave a
+        // queue of full-resolution decodes running after the user has moved on.
+        for task in ingestTasks.values { task.cancel() }
         return sessionGeneration
     }
 
@@ -2157,9 +2173,18 @@ public final class StudioViewModel {
                 session.releaseIfDrained()
                 await self.handleJobFailure(error, generation: generation)
             }
+            self.discardJobScratch(jobID: config.id)
             self.finishExecution(owner)
         }
         owner.task = task
+    }
+
+    /// A finished job's canvases stay mapped for the viewer; only their directory entries go.
+    private func discardJobScratch(jobID: UUID) {
+        let directory = workingDirectory
+        Task.detached(priority: .utility) {
+            WorkspaceHousekeeping.removeJobFiles(in: directory, jobID: jobID)
+        }
     }
 
     private func isCurrentExecution(_ owner: ExecutionOwner) -> Bool {
@@ -2380,6 +2405,16 @@ public final class StudioViewModel {
             return
         }
         if stopRequestedForJobGeneration == generation || Self.isPauseError(error) {
+            if stopRequestedForJobGeneration != generation, let scalerError = error as? ScalerError,
+               case .jobPausedForBackgroundExpiration = scalerError {
+                // iOS ended the background time, or the user cancelled it from the system progress UI.
+                // Nothing else on screen says the run stopped.
+                if let number = batchPhotoNumber, let count = batchPhotoCount, count > 1 {
+                    errorMessage = "Denoising stopped while TruongNoiser was in the background, at photo \(number) of \(count). Select the remaining photos and tap Denoise to continue."
+                } else {
+                    errorMessage = "Denoising stopped while TruongNoiser was in the background. Tap Denoise to start this photo again."
+                }
+            }
             // Stop/reset owns the final state; keep the stopping state until the drain completes.
             if stoppingTask == nil, !isStopping {
                 stopProgressTimer()
@@ -3053,6 +3088,13 @@ public final class StudioViewModel {
             // Revalidate after the consume await before setting any handoff state.
             guard ingressGeneration == handoffIngressGeneration, !Task.isCancelled else {
                 await manager.retireUnconsumedHandoff(payload)
+                return
+            }
+            // Opening a photo replaces the current one, which would silently throw away a denoise
+            // in progress. Keep the running work and say how to bring the photo over afterwards.
+            if isProcessing || isBatchProcessing {
+                await manager.retireUnconsumedHandoff(payload)
+                errorMessage = "TruongNoiser is still denoising. Finish or stop it, then send the photo from TruongScaler again."
                 return
             }
 
