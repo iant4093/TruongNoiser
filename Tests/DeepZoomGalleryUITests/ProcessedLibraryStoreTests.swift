@@ -466,6 +466,27 @@ extension ProcessedLibraryStoreTests {
         let openedSibling = try await store.open(sibling, under: root)
         XCTAssertNotNil(openedSibling.originalURL)
     }
+    func testSharedOriginalIsFreedOnlyAfterItsLastResultIsPermanentlyDeleted() async throws {
+        let root = try folder("output"), store = ProcessedLibraryStore(), input = try source()
+        let inputBytes = try Data(contentsOf: input)
+        let original = try await store.archiveOriginal(at: input, named: "camera.dng", under: root)
+        let archived = root.appendingPathComponent(original.relativePath)
+        let first = try await store.publish(exportedURL: exported(), original: original, draft: draft(), under: root)
+        let second = try await store.publish(exportedURL: exported(), original: original, draft: draft(), under: root)
+        try await store.trash(record: first, under: root)
+        let firstRows = try await store.trashed(under: root)
+        try await store.permanentlyDelete(try XCTUnwrap(firstRows.first), under: root)
+        try await store.removeUnreferencedOriginals([original], under: root)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: archived.path), "Another result still compares against it")
+        try await store.trash(record: second, under: root)
+        try await store.removeUnreferencedOriginals([original], under: root)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: archived.path), "A trashed result can still be recovered")
+        let secondRows = try await store.trashed(under: root)
+        try await store.permanentlyDelete(try XCTUnwrap(secondRows.first), under: root)
+        try await store.removeUnreferencedOriginals([original], under: root)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: archived.path))
+        XCTAssertEqual(try Data(contentsOf: input), inputBytes)
+    }
     func testRestoreConflictAndChangedTrashAreRefusedBeforeAnyMove() async throws {
         let root = try folder("output"), store = ProcessedLibraryStore()
         let original = try await store.archiveOriginal(at: source(), named: "source.dng", under: root)

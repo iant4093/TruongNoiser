@@ -104,7 +104,7 @@ Runtime caches were available. These are Mac observations, separate from phone t
 
 Release IPAs are **unsigned**. They need signing before installation and are not App Store/TestFlight packages. GitHub does not store an Apple signing identity. The download button points to the most recent successfully published release once one is available.
 
-Use retained folders outside the app's own container if you want them to survive removing the app. Keep the output folder's `originals/`, `metadata/` and `comparison-originals/` together to preserve recorded results and before/after. Frozen originals consume additional storage and are shared across results; deleting one output does not automatically delete its archived original. Recently Deleted is never automatically emptied. Files-provider behavior and available working space depend on the device and provider.
+Use retained folders outside the app's own container if you want them to survive removing the app. Keep the output folder's `originals/`, `metadata/` and `comparison-originals/` together to preserve recorded results and before/after. Frozen originals consume additional storage and are shared across results; an archived original is removed once the last result made from it is permanently deleted from Recently Deleted. Recently Deleted is never automatically emptied. Files-provider behavior and available working space depend on the device and provider.
 
 ## Tech stack
 

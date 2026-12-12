@@ -91,6 +91,52 @@ extension ProcessedLibraryStore {
     func permanentlyDelete(_ expected: OutputTrashEntry, under root: URL) async throws {
         try await mutateTrash(expected, under: root, state: .purging)
     }
+    /// A frozen comparison original is shared by every result made from the same bytes. After
+    /// the last result, trashed result and pending save that use it are gone, nothing can show it
+    /// again, so its storage is freed. Any unreadable record keeps every original, to stay safe.
+    func removeUnreferencedOriginals(_ originals: [ArchivedOriginal], under root: URL) async throws {
+        guard !originals.isEmpty else { return }
+        try await io.run {
+            try Self.coordinatedWrite(root) { folder in
+                guard let used = Self.referencedOriginalPaths(in: folder) else { return }
+                var seen = Set<String>()
+                for original in originals where !used.contains(original.relativePath) && seen.insert(original.relativePath).inserted {
+                    guard original.relativePath.hasPrefix("comparison-originals/"),
+                          let url = try? Self.resolve(original.relativePath, under: folder),
+                          FileManager.default.fileExists(atPath: url.path),
+                          (try? Self.hash(url)) == original.sha256 else { continue }
+                    try? FileManager.default.removeItem(at: url)
+                }
+            }
+        }
+    }
+
+    nonisolated static func referencedOriginalPaths(in root: URL) -> Set<String>? {
+        var used = Set<String>()
+        func add(_ url: URL) -> Bool {
+            guard let size = try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize, size <= 256 * 1024,
+                  let record = try? JSONDecoder().decode(ProcessedPhotoRecord.self, from: Data(contentsOf: url)) else { return false }
+            used.insert(record.original.relativePath)
+            return true
+        }
+        guard let metadata = try? resolve("metadata/originals", under: root) else { return nil }
+        if let enumerator = FileManager.default.enumerator(at: metadata, includingPropertiesForKeys: [.fileSizeKey],
+            options: [.skipsHiddenFiles]) {
+            for case let file as URL in enumerator where file.pathExtension == "json" && file.lastPathComponent.hasPrefix("TN_") {
+                guard add(file) else { return nil }
+            }
+        }
+        if let staging = try? resolve(".staging", under: root),
+           let files = try? FileManager.default.contentsOfDirectory(at: staging, includingPropertiesForKeys: nil) {
+            for file in files where file.lastPathComponent.hasSuffix(".pending.json") {
+                guard add(file) else { return nil }
+            }
+        }
+        guard let trash = try? readTrash(in: root) else { return nil }
+        for entry in trash { if let record = entry.record { used.insert(record.original.relativePath) } }
+        return used
+    }
+
     private func mutateTrash(_ expected: OutputTrashEntry, under root: URL, state: OutputTrashEntry.State) async throws {
         try await io.run {
             try Self.coordinatedWrite(root) { folder in
