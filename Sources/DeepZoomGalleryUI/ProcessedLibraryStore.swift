@@ -176,7 +176,8 @@ actor ProcessedLibraryStore {
         try await io.run {
             try Self.coordinatedWrite(root) { folder in
                 try Self.recoverPending(in: folder)
-                let published = try Self.scan(in: folder).filter { $0.id == draft.id }
+                // Only this job's sidecar can match, so skip decoding every other saved record.
+                let published = try Self.scan(in: folder, onlyID: draft.id).filter { $0.id == draft.id }
                 if !published.isEmpty {
                     // A portable folder merge can legitimately contain multiple records for one
                     // saved-job UUID. A retry owns its actual configuration and exported bytes;
@@ -366,12 +367,14 @@ actor ProcessedLibraryStore {
         }
     }
 
-    nonisolated static func scan(in root: URL) throws -> [ProcessedPhotoRecord] {
+    nonisolated static func scan(in root: URL, onlyID: UUID? = nil) throws -> [ProcessedPhotoRecord] {
         let directory = try resolve("metadata/originals", under: root)
         guard let enumerator = FileManager.default.enumerator(at: directory,
             includingPropertiesForKeys: [.fileSizeKey, .isRegularFileKey], options: [.skipsHiddenFiles]) else { return [] }
+        let wantedPrefix = onlyID.map { "tn_\($0.uuidString.lowercased())" }
         var result: [ProcessedPhotoRecord] = []
         for case let file as URL in enumerator where file.pathExtension == "json" && file.lastPathComponent.hasPrefix("TN_") {
+            if let wantedPrefix, !file.lastPathComponent.lowercased().hasPrefix(wantedPrefix) { continue }
             let basePath = root.standardizedFileURL.resolvingSymlinksInPath().path
             let filePath = file.standardizedFileURL.resolvingSymlinksInPath().path
             guard filePath.hasPrefix(basePath + "/") else { continue }

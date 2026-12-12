@@ -3405,12 +3405,17 @@ extension StudioViewModel {
         defer { grant.release(); selection.activeOperations -= 1; selection.releaseIfDrained(); isManagingOutput = false }
         let operationSession = sessionGeneration
         var failure: String?
+        var purgedOriginals: [ArchivedOriginal] = []
         do {
             for entry in request.entries {
-                if request.permanent { try await resultStore.permanentlyDelete(entry, under: selection.url) }
-                else { try await resultStore.restore(entry, under: selection.url) }
+                if request.permanent {
+                    try await resultStore.permanentlyDelete(entry, under: selection.url)
+                    if let original = entry.record?.original { purgedOriginals.append(original) }
+                } else { try await resultStore.restore(entry, under: selection.url) }
             }
         } catch { failure = "The operation could not finish. Remaining photos were kept: " + error.localizedDescription }
+        // One pass for the whole batch. Freeing space is best effort and never blocks the delete.
+        try? await resultStore.removeUnreferencedOriginals(purgedOriginals, under: selection.url)
         // A direct import or incoming handoff can supersede the viewer while filesystem work
         // drains. Its notice belongs to that newer photo, even though this root's list still reloads.
         if sessionGeneration == operationSession, outputSession === selection, outputGeneration == request.generation {
