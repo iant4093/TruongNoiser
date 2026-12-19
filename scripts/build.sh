@@ -35,6 +35,10 @@ if [ -n "${TRUONGNOISER_BUILD_NUMBER:-}" ]; then
   esac
   COMMON_SETTINGS+=("CURRENT_PROJECT_VERSION=$TRUONGNOISER_BUILD_NUMBER")
 fi
+if [ -n "${TRUONGNOISER_MARKETING_VERSION:-}" ]; then
+  [[ "$TRUONGNOISER_MARKETING_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "TRUONGNOISER_MARKETING_VERSION must look like 1.0.42" >&2; exit 2; }
+  COMMON_SETTINGS+=("MARKETING_VERSION=$TRUONGNOISER_MARKETING_VERSION")
+fi
 
 print_toolchain() {
   echo "== toolchain =="
